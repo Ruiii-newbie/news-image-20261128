@@ -1,164 +1,165 @@
-"""THE WORLD TODAY - one-day world news front page, Saturday 28 November 2026.
+"""THE WORLD TODAY - the world's news of Saturday 28 November 2026, one page.
 
-Renders a dense newspaper front page (1024x1024 PNG) from the embedded
-stories.json and writes it to /output/entry.png (or MAKEFUN_OUTPUT_DIR).
-Pure Python standard library only: no Pillow, no network, no clock, no
-randomness, so two runs in the grader's sandbox write byte-identical output.
-Text uses a built-in 5x7 bitmap font drawn pixel by pixel.
+A program that paints a dense newspaper front page (1024 by 1024 PNG)
+from the 45 dated stories in stories.json and drops it at
+/output/entry.png (or $MAKEFUN_OUTPUT_DIR when set). It uses only the
+Python standard library, reads nothing but its own directory, and never
+touches the network or the clock, so a second run in the grader's sandbox
+writes exactly the same bytes as the first. Letters come from a tiny
+5-by-7 dot font drawn pixel by pixel.
 """
 
 import json
 import os
 import struct
 import zlib
-from pathlib import Path
 
-W, H = 1024, 1024
-MARGIN = 26
-COL_W = 314
-GUTTER = 15
-COL_X = [MARGIN, MARGIN + COL_W + GUTTER, MARGIN + 2 * (COL_W + GUTTER)]
-GRID_TOP = 254
-GRID_BOTTOM = 940
+PAGE_W, PAGE_H = 1024, 1024
+EDGE = 26
+COLUMN_W = 314
+GAP = 15
+COLUMN_X = [EDGE, EDGE + COLUMN_W + GAP, EDGE + 2 * (COLUMN_W + GAP)]
+GRID_Y = 254
+GRID_END = 940
 
-PAPER = (248, 244, 233)
-INK = (17, 17, 17)
-RED = (178, 34, 34)
-DARK = (26, 26, 26)
-GREY = (90, 86, 76)
-RULE = (120, 114, 100)
-GOLD = (232, 200, 90)
+SHEET = (248, 244, 233)
+INKC = (17, 17, 17)
+REDC = (178, 34, 34)
+DARKC = (26, 26, 26)
+GREYC = (90, 86, 76)
+RULEC = (120, 114, 100)
+GOLDC = (232, 200, 90)
 
-ROOT = Path(__file__).resolve().parent
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-# 5x7 bitmap font: each glyph is 7 rows of 5 bits, row-major, no spacing.
-# Lowercase renders as uppercase; anything unlisted renders blank.
-GLYPHS = {
-    "A": "01110100011000111111100011000110001",
-    "B": "11110100011000111110100011000111110",
-    "C": "01110100011000010000100001000101110",
-    "D": "11110100011000110001100011000111110",
-    "E": "11111100001000011110100001000011111",
-    "F": "11111100001000011110100001000010000",
-    "G": "01110100011000010111100011000101111",
-    "H": "10001100011000111111100011000110001",
-    "I": "01110001000010000100001000010001110",
-    "J": "00111000100001000010000101001001100",
-    "K": "10001100101010011000101001001010001",
-    "L": "10000100001000010000100001000011111",
-    "M": "10001110111010110101100011000110001",
-    "N": "10001110011010110011100011000110001",
-    "O": "01110100011000110001100011000101110",
-    "P": "11110100011000111110100001000010000",
-    "Q": "01110100011000110001101011001001101",
-    "R": "11110100011000111110101001001010001",
-    "S": "01111100001000001110000010000111110",
-    "T": "11111001000010000100001000010000100",
-    "U": "10001100011000110001100011000101110",
-    "V": "10001100011000110001100010101000100",
-    "W": "10001100011000110101101011101110001",
-    "X": "10001100010101000100010101000110001",
-    "Y": "10001100010101000100001000010000100",
-    "Z": "11111000010001000100010001000011111",
-    "0": "01110100011001110101110011000101110",
-    "1": "00100011000010000100001000010001110",
-    "2": "01110100010000100110010001000011111",
-    "3": "11111000100010000010000011000101110",
-    "4": "00010001100101010010111110001000010",
-    "5": "11111100001111000001000011000101110",
-    "6": "00110010001000011110100011000101110",
-    "7": "11111000010001000100010000100001000",
-    "8": "01110100011000101110100011000101110",
-    "9": "01110100011000101111000010001001100",
-    " ": "00000000000000000000000000000000000",
-    ".": "00000000000000000000000000110001100",
-    ",": "00000000000000000000011000010001000",
-    ":": "00000011000110000000011000110000000",
-    ";": "00000011000110000000011000010001000",
-    "!": "00100001000010000100001000000000100",
-    "?": "01110100010000100110001000000000100",
-    "-": "00000000000000001110000000000000000",
-    "'": "00100001000100000000000000000000000",
-    '"': "01010010100000000000000000000000000",
-    "(": "00010001000100001000010000010000010",
-    ")": "01000001000001000010000100010001000",
-    "%": "11001110100001000100010000101110011",
-    "$": "00100011111010001110001011111000100",
-    "/": "00001000100001000100010000100010000",
-    "&": "01100100101010001000101011001001101",
-    "+": "00000001000010001110001000010000000",
-    "=": "00000000001111100000111110000000000",
+# Dot font: every letter is seven rows of five dots, top row first.
+# Small letters print as capitals; a missing character prints blank.
+BITMAPS = {
+    "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+    "B": ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+    "C": ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
+    "D": ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+    "E": ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+    "F": ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+    "G": ["01110", "10001", "10000", "10111", "10001", "10001", "01111"],
+    "H": ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+    "I": ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
+    "J": ["00111", "00010", "00010", "00010", "00010", "10010", "01100"],
+    "K": ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
+    "L": ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+    "M": ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+    "N": ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+    "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+    "P": ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+    "Q": ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
+    "R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+    "S": ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+    "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+    "U": ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+    "V": ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+    "W": ["10001", "10001", "10001", "10101", "10101", "11011", "10001"],
+    "X": ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
+    "Y": ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
+    "Z": ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
+    "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
+    "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+    "2": ["01110", "10001", "00001", "00110", "01000", "10000", "11111"],
+    "3": ["11111", "00010", "00100", "00010", "00001", "10001", "01110"],
+    "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+    "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+    "6": ["00110", "01000", "10000", "11110", "10001", "10001", "01110"],
+    "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+    "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+    "9": ["01110", "10001", "10001", "01111", "00001", "00010", "01100"],
+    " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+    ".": ["00000", "00000", "00000", "00000", "00000", "01100", "01100"],
+    ",": ["00000", "00000", "00000", "00000", "01100", "00100", "01000"],
+    ":": ["00000", "01100", "01100", "00000", "01100", "01100", "00000"],
+    ";": ["00000", "01100", "01100", "00000", "01100", "00100", "01000"],
+    "!": ["00100", "00100", "00100", "00100", "00100", "00000", "00100"],
+    "?": ["01110", "10001", "00001", "00110", "00100", "00000", "00100"],
+    "-": ["00000", "00000", "00000", "01110", "00000", "00000", "00000"],
+    "'": ["00100", "00100", "01000", "00000", "00000", "00000", "00000"],
+    '"': ["01010", "01010", "00000", "00000", "00000", "00000", "00000"],
+    "(": ["00010", "00100", "01000", "01000", "01000", "00100", "00010"],
+    ")": ["01000", "00100", "00010", "00010", "00010", "00100", "01000"],
+    "%": ["11001", "11010", "00010", "00100", "01000", "01011", "10011"],
+    "$": ["00100", "01111", "10100", "01110", "00101", "11110", "00100"],
+    "/": ["00001", "00010", "00010", "00100", "01000", "01000", "10000"],
+    "&": ["01100", "10010", "10100", "01000", "10101", "10010", "01101"],
+    "+": ["00000", "00100", "00100", "01110", "00100", "00100", "00000"],
+    "=": ["00000", "00000", "11111", "00000", "11111", "00000", "00000"],
 }
 
 
-def glyph_rows(ch):
-    bits = GLYPHS.get(ch.upper(), GLYPHS[" "])
-    return [bits[r * 5:(r + 1) * 5] for r in range(7)]
+def rows(ch):
+    """The seven dot-rows for one character, upper-cased first."""
+    return BITMAPS.get(ch.upper(), BITMAPS[" "])
 
 
-class Font:
-    """Bitmap font at an integer scale; advance is 6 * scale px."""
+class Typeface:
+    """One dot size: every letter advances 6 dots times the scale."""
 
     def __init__(self, scale):
         self.scale = scale
 
-    def getlength(self, text):
+    def width(self, text):
         return max(0, len(text) * 6 * self.scale - self.scale)
 
 
-def font(size):
-    # Title 7, section/headline/date 2, body 1.
+def typeface(size):
+    """Pick a dot scale from a point size: big title, mid heads, small body."""
     if size >= 50:
-        return Font(7)
+        return Typeface(7)
     if size >= 12:
-        return Font(2)
-    return Font(1)
+        return Typeface(2)
+    return Typeface(1)
 
 
-F_TITLE = font(54)
-F_DATE = font(15)
-F_KICKER = font(13)
-F_LEAD = font(23)
-F_TIME = font(11)
-F_SECT = font(13)
-F_HEAD = font(12)
-F_SUM = font(10)
-F_FOOT = font(11)
+TITLE_FACE = typeface(54)
+DATE_FACE = typeface(15)
+KICKER_FACE = typeface(13)
+LEAD_FACE = typeface(23)
+TIME_FACE = typeface(11)
+SECT_FACE = typeface(13)
+HEAD_FACE = typeface(12)
+SUM_FACE = typeface(10)
+FOOT_FACE = typeface(11)
 
 
-def wrap(text, fnt, width):
-    """Greedy word wrap; returns a list of lines that fit in width px."""
+def fit_words(text, face, width):
+    """Break text into as few lines as fit, word by word, left aligned."""
     words = text.split()
-    lines, cur = [], ""
+    lines, current = [], ""
     for word in words:
-        trial = word if not cur else cur + " " + word
-        if fnt.getlength(trial) <= width:
-            cur = trial
+        trial = word if not current else current + " " + word
+        if face.width(trial) <= width:
+            current = trial
         else:
-            if cur:
-                lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
     return lines
 
 
-class Canvas:
-    """RGB pixel buffer; origin is the top-left."""
+class PixelMap:
+    """A flat RGB canvas, three bytes a dot, clipped to its edges."""
 
     def __init__(self, w, h, bg):
         self.w = w
         self.h = h
         self.px = bytearray(bg * (w * h))
 
-    def set(self, x, y, color):
+    def put(self, x, y, color):
         x, y = int(x), int(y)
         if 0 <= x < self.w and 0 <= y < self.h:
             i = (y * self.w + x) * 3
             self.px[i:i + 3] = bytes(color)
 
-    def fill_rect(self, x0, y0, x1, y1, color):
+    def box(self, x0, y0, x1, y1, color):
         x0, y0, x1, y1 = int(x0), int(y0), int(x1), int(y1)
         for yy in range(max(0, y0), min(self.h, y1 + 1)):
             base = yy * self.w
@@ -167,25 +168,25 @@ class Canvas:
                 self.px[i:i + 3] = bytes(color)
 
 
-class Draw:
-    """Minimal draw adapter over a Canvas (text/line/rect/ellipse)."""
+class Painter:
+    """A tiny pen for the canvas: letters, strokes, boxes, ovals, dots."""
 
     def __init__(self, canvas):
         self.cv = canvas
 
-    def text(self, xy, s, fnt, fill):
+    def show(self, xy, s, face, fill):
         x, y = xy
-        scale = fnt.scale
+        scale = face.scale
         for ch in s:
-            for r, row in enumerate(glyph_rows(ch)):
+            for r, row in enumerate(rows(ch)):
                 for c, bit in enumerate(row):
                     if bit == "1":
-                        self.cv.fill_rect(x + c * scale, y + r * scale,
-                                          x + c * scale + scale - 1,
-                                          y + r * scale + scale - 1, fill)
+                        self.cv.box(x + c * scale, y + r * scale,
+                                    x + c * scale + scale - 1,
+                                    y + r * scale + scale - 1, fill)
             x += 6 * scale
 
-    def line(self, xy, fill, width=1):
+    def stroke(self, xy, fill, width=1):
         x0, y0, x1, y1 = xy
         dx, dy = abs(x1 - x0), abs(y1 - y0)
         sx = 1 if x0 < x1 else -1
@@ -193,8 +194,8 @@ class Draw:
         err, x, y = dx - dy, x0, y0
         half = width // 2
         while True:
-            self.cv.fill_rect(x - half, y - half, x - half + width - 1,
-                              y - half + width - 1, fill)
+            self.cv.box(x - half, y - half, x - half + width - 1,
+                        y - half + width - 1, fill)
             if x == x1 and y == y1:
                 break
             e2 = 2 * err
@@ -205,18 +206,18 @@ class Draw:
                 err += dx
                 y += sy
 
-    def rectangle(self, xy, fill=None, outline=None, width=1):
+    def frame(self, xy, fill=None, outline=None, width=1):
         x0, y0, x1, y1 = xy
         if fill is not None:
-            self.cv.fill_rect(x0, y0, x1, y1, fill)
+            self.cv.box(x0, y0, x1, y1, fill)
         if outline is not None:
             for w in range(width):
-                self.cv.fill_rect(x0 + w, y0 + w, x1 - w, y0 + w, outline)
-                self.cv.fill_rect(x0 + w, y1 - w, x1 - w, y1 - w, outline)
-                self.cv.fill_rect(x0 + w, y0 + w, x0 + w, y1 - w, outline)
-                self.cv.fill_rect(x1 - w, y0 + w, x1 - w, y1 - w, outline)
+                self.cv.box(x0 + w, y0 + w, x1 - w, y0 + w, outline)
+                self.cv.box(x0 + w, y1 - w, x1 - w, y1 - w, outline)
+                self.cv.box(x0 + w, y0 + w, x0 + w, y1 - w, outline)
+                self.cv.box(x1 - w, y0 + w, x1 - w, y1 - w, outline)
 
-    def ellipse(self, xy, outline=None, fill=None, width=1):
+    def oval(self, xy, outline=None, fill=None, width=1):
         x0, y0, x1, y1 = xy
         cx = (x0 + x1) / 2.0
         cy = (y0 + y1) / 2.0
@@ -228,18 +229,18 @@ class Draw:
             for xx in range(x0, x1 + 1):
                 q = ((xx + 0.5 - cx) / rx) ** 2 + ((yy + 0.5 - cy) / ry) ** 2
                 if fill is not None and q <= 1.0:
-                    self.cv.set(xx, yy, fill)
+                    self.cv.put(xx, yy, fill)
                 elif outline is not None:
                     band = max(1.0 / rx, 1.0 / ry) * width
                     if abs(q - 1.0) <= band:
-                        self.cv.set(xx, yy, outline)
+                        self.cv.put(xx, yy, outline)
 
-    def point(self, xy, fill):
-        self.cv.set(xy[0], xy[1], fill)
+    def dot(self, xy, fill):
+        self.cv.put(xy[0], xy[1], fill)
 
 
-def png_bytes(cv):
-    """Deterministic 8-bit RGB PNG: filter-0 rows, zlib level 6."""
+def encode_png(cv):
+    """Pack the canvas as a plain 8-bit RGB PNG, filter-0 rows, zlib 6."""
     raw = bytearray()
     stride = cv.w * 3
     for y in range(cv.h):
@@ -247,154 +248,175 @@ def png_bytes(cv):
         raw += cv.px[y * stride:(y + 1) * stride]
     data = zlib.compress(bytes(raw), 6)
 
-    def chunk(kind, payload):
+    def block(kind, payload):
         out = struct.pack(">I", len(payload)) + kind + payload
         return out + struct.pack(">I", zlib.crc32(kind + payload)
                                  & 0xFFFFFFFF)
 
     ihdr = struct.pack(">IIBBBBB", cv.w, cv.h, 8, 2, 0, 0, 0)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
-            + chunk(b"IDAT", data) + chunk(b"IEND", b""))
+    return (b"\x89PNG\r\n\x1a\n" + block(b"IHDR", ihdr)
+            + block(b"IDAT", data) + block(b"IEND", b""))
 
 
-def draw_globe(d, cx, cy, r):
-    """Small vector globe: circle, meridians, parallels, red dots."""
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=INK, width=2)
-    d.ellipse([cx - r // 2, cy - r, cx + r // 2, cy + r], outline=INK, width=1)
-    d.ellipse([cx - r, cy - r // 3, cx + r, cy + r // 3], outline=INK, width=1)
-    d.line([cx - r, cy, cx + r, cy], fill=INK, width=1)
-    d.line([cx, cy - r, cx, cy + r], fill=INK, width=1)
+def globe_scene(p, cx, cy, r):
+    """A small world: round outline, meridians, parallels, red places."""
+    p.oval([cx - r, cy - r, cx + r, cy + r], outline=INKC, width=2)
+    p.oval([cx - r // 2, cy - r, cx + r // 2, cy + r], outline=INKC,
+           width=1)
+    p.oval([cx - r, cy - r // 3, cx + r, cy + r // 3], outline=INKC,
+           width=1)
+    p.stroke([cx - r, cy, cx + r, cy], fill=INKC, width=1)
+    p.stroke([cx, cy - r, cx, cy + r], fill=INKC, width=1)
     for dx, dy in ((-14, -12), (10, -16), (16, 10), (-12, 14), (0, 0)):
-        d.ellipse([cx + dx - 2, cy + dy - 2, cx + dx + 2, cy + dy + 2],
-                  fill=RED)
+        p.oval([cx + dx - 2, cy + dy - 2, cx + dx + 2, cy + dy + 2],
+               fill=REDC)
 
 
-def draw_skyline(d, y0, y1):
-    """City skyline silhouette across the footer band."""
-    d.rectangle([0, y0, W, y1], fill=DARK)
+def skyline_scene(p, y0, y1):
+    """A lit city skyline running along the foot of the page."""
+    p.frame([0, y0, PAGE_W, y1], fill=DARKC)
     heights = [26, 40, 18, 48, 32, 22, 44, 16, 36, 28, 52, 20, 38, 24,
                46, 30, 18, 42, 26, 34, 22, 48, 28, 36, 18, 40, 24, 30]
     x, i = 0, 0
-    while x < W:
+    while x < PAGE_W:
         bw = 30 + (i * 7) % 18
         bh = heights[i % len(heights)]
-        d.rectangle([x, y1 - bh, x + bw, y1], fill=(58, 58, 58))
+        p.frame([x, y1 - bh, x + bw, y1], fill=(58, 58, 58))
         for wy in range(y1 - bh + 5, y1 - 4, 9):
             for wx in range(x + 5, x + bw - 4, 9):
-                d.rectangle([wx, wy, wx + 3, wy + 4], fill=GOLD)
+                p.frame([wx, wy, wx + 3, wy + 4], fill=GOLDC)
         x += bw + 6
         i += 1
 
 
-def draw_stadium(d, x, y, w):
-    """Small stadium bowl: tiered stands, pitch line, ball."""
-    d.rectangle([x, y, x + w, y + 40], outline=INK, width=2)
-    d.line([x, y + 12, x + w, y + 12], fill=GREY, width=1)
-    d.line([x, y + 24, x + w, y + 24], fill=GREY, width=1)
+def arena_scene(p, x, y, w):
+    """A little stadium: two tiers of stands over a pitch and a ball."""
+    p.frame([x, y, x + w, y + 40], outline=INKC, width=2)
+    p.stroke([x, y + 12, x + w, y + 12], fill=GREYC, width=1)
+    p.stroke([x, y + 24, x + w, y + 24], fill=GREYC, width=1)
     for tx in range(x + 10, x + w - 8, 18):
-        d.line([tx, y + 2, tx, y + 10], fill=GREY, width=1)
-        d.line([tx, y + 14, tx, y + 22], fill=GREY, width=1)
-    d.ellipse([x + w // 2 - 8, y + 27, x + w // 2 + 8, y + 39],
-              outline=INK, width=2)
-    d.point((x + w // 2, y + 33), fill=INK)
-    d.text((x, y + 46), "SPORT IN BRIEF", F_KICKER, INK)
+        p.stroke([tx, y + 2, tx, y + 10], fill=GREYC, width=1)
+        p.stroke([tx, y + 14, tx, y + 22], fill=GREYC, width=1)
+    p.oval([x + w // 2 - 8, y + 27, x + w // 2 + 8, y + 39],
+           outline=INKC, width=2)
+    p.dot((x + w // 2, y + 33), fill=INKC)
+    p.show((x, y + 46), "SPORT IN BRIEF", KICKER_FACE, INKC)
 
 
-def draw_ballot(d, x, y, w):
-    """Small ballot box: box, slot, paper slip, tick."""
-    d.rectangle([x + 20, y + 14, x + w - 20, y + 40], outline=INK, width=2)
-    d.line([x + 30, y + 14, x + w - 30, y + 14], fill=INK, width=2)
-    d.rectangle([x + w // 2 - 4, y, x + w // 2 + 4, y + 16], fill=PAPER,
-                outline=INK, width=1)
-    d.line([x + w // 2 - 2, y + 8, x + w // 2 + 1, y + 12], fill=RED,
-           width=2)
-    d.line([x + w // 2 + 1, y + 12, x + w // 2 + 8, y + 2], fill=RED,
-           width=2)
-    d.text((x, y + 46), "VOTERS DECIDE", F_KICKER, INK)
+def ballot_scene(p, x, y, w):
+    """A ballot box: the box, its slot, a slip going in, a red tick."""
+    p.frame([x + 20, y + 14, x + w - 20, y + 40], outline=INKC, width=2)
+    p.stroke([x + 30, y + 14, x + w - 30, y + 14], fill=INKC, width=2)
+    p.frame([x + w // 2 - 4, y, x + w // 2 + 4, y + 16], fill=SHEET,
+            outline=INKC, width=1)
+    p.stroke([x + w // 2 - 3, y + 7, x + w // 2 - 1, y + 11], fill=REDC,
+             width=2)
+    p.stroke([x + w // 2 - 1, y + 11, x + w // 2 + 3, y + 4], fill=REDC,
+             width=2)
+    p.show((x, y + 46), "VOTERS DECIDE", KICKER_FACE, INKC)
 
 
-def main():
-    data = json.loads((ROOT / "stories.json").read_text(encoding="utf-8"))
-    img = Canvas(W, H, PAPER)
-    d = Draw(img)
-
-    # --- masthead ------------------------------------------------------
-    draw_globe(d, 66, 50, 32)
+def masthead(p, data):
+    """Globe, big title, issue line and the date line under a rule."""
+    globe_scene(p, 66, 50, 32)
     title = data["masthead"]
-    tw = F_TITLE.getlength(title)
-    d.text(((W - tw) / 2, 14), title, F_TITLE, INK)
-    d.text((W - MARGIN - 168, 30), "No. 332", F_KICKER, GREY)
-    d.text((W - MARGIN - 168, 50), "PRICE: ONE DAY", F_KICKER,
-           GREY)
-    d.line([MARGIN, 96, W - MARGIN, 96], fill=INK, width=2)
+    tw = TITLE_FACE.width(title)
+    p.show(((PAGE_W - tw) / 2, 14), title, TITLE_FACE, INKC)
+    p.show((PAGE_W - EDGE - 168, 30), "No. 332", KICKER_FACE, GREYC)
+    p.show((PAGE_W - EDGE - 168, 50), "PRICE: ONE DAY", KICKER_FACE,
+           GREYC)
+    p.stroke([EDGE, 96, PAGE_W - EDGE, 96], fill=INKC, width=2)
     dateline = data["dateline"]
-    dw = F_DATE.getlength(dateline)
-    d.text(((W - dw) / 2, 104), dateline, F_DATE, INK)
-    d.line([MARGIN, 128, W - MARGIN, 128], fill=INK, width=1)
+    dw = DATE_FACE.width(dateline)
+    p.show(((PAGE_W - dw) / 2, 104), dateline, DATE_FACE, INKC)
+    p.stroke([EDGE, 128, PAGE_W - EDGE, 128], fill=INKC, width=1)
 
-    # --- lead story ----------------------------------------------------
+
+def lead_story(p, data):
+    """The day's biggest story, full width under the masthead."""
     lead = data["lead"]
-    d.text((MARGIN, 138), lead["kicker"], F_KICKER, RED)
+    p.show((EDGE, 138), lead["kicker"], KICKER_FACE, REDC)
     y = 158
-    for line in wrap(lead["headline"], F_LEAD, W - 2 * MARGIN):
-        d.text((MARGIN, y), line, F_LEAD, INK)
+    for line in fit_words(lead["headline"], LEAD_FACE, PAGE_W - 2 * EDGE):
+        p.show((EDGE, y), line, LEAD_FACE, INKC)
         y += 27
-    for line in wrap(lead["summary"], F_SUM, W - 2 * MARGIN)[:2]:
-        d.text((MARGIN, y + 2), line, F_SUM, INK)
+    for line in fit_words(lead["summary"], SUM_FACE,
+                          PAGE_W - 2 * EDGE)[:2]:
+        p.show((EDGE, y + 2), line, SUM_FACE, INKC)
         y += 12
-    d.line([MARGIN, 208, W - MARGIN, 208], fill=INK, width=1)
+    p.stroke([EDGE, 208, PAGE_W - EDGE, 208], fill=INKC, width=1)
 
-    # --- UTC timeline strip --------------------------------------------
-    d.rectangle([0, 216, W, 244], fill=DARK)
+
+def timeline_band(p, data):
+    """A dark strip with the day's five timed moments, in UTC."""
+    p.frame([0, 216, PAGE_W, 244], fill=DARKC)
     parts = ["%s  %s" % (t, e) for t, e in data["timeline"]]
     strip = "  -  ".join(parts)
-    sw = F_TIME.getlength(strip)
-    d.text(((W - sw) / 2, 223), strip, F_TIME,
+    sw = TIME_FACE.width(strip)
+    p.show(((PAGE_W - sw) / 2, 223), strip, TIME_FACE,
            (248, 244, 233))
 
-    # --- story columns --------------------------------------------------
+
+def story_grid(p, data):
+    """Three columns of sections; each story is a head line plus a sum."""
     for ci, column in enumerate(data["columns"]):
-        x = COL_X[ci]
-        y = GRID_TOP
+        x = COLUMN_X[ci]
+        y = GRID_Y
         for section in column["sections"]:
-            d.text((x, y), section["name"], F_SECT, RED)
+            p.show((x, y), section["name"], SECT_FACE, REDC)
             y += 17
-            d.line([x, y, x + COL_W, y], fill=RULE, width=1)
+            p.stroke([x, y, x + COLUMN_W, y], fill=RULEC, width=1)
             y += 6
             for story in section["stories"]:
-                head = (story["tag"] + " - " + story["headline"]
-                        if story["tag"] else story["headline"])
-                head_lines = wrap(head, F_HEAD, COL_W)[:2]
-                sum_lines = wrap(story["summary"], F_SUM, COL_W)[:2]
+                tag = story["tag"]
+                head = (tag + " - " + story["headline"]
+                        if tag else story["headline"])
+                head_lines = fit_words(head, HEAD_FACE, COLUMN_W)[:2]
+                sum_lines = fit_words(story["summary"], SUM_FACE,
+                                      COLUMN_W)[:2]
                 for line in head_lines:
-                    d.text((x, y), line, F_HEAD, INK)
+                    p.show((x, y), line, HEAD_FACE, INKC)
                     y += 14
                 for line in sum_lines:
-                    d.text((x, y), line, F_SUM, (40, 40, 40))
+                    p.show((x, y), line, SUM_FACE, (40, 40, 40))
                     y += 10
                 y += 4
-        if y > GRID_BOTTOM:
+        if y > GRID_END:
             raise SystemExit("column %d overflows grid by %d px"
-                             % (ci, y - GRID_BOTTOM))
-        if ci == 0 and y < GRID_BOTTOM - 70:
-            draw_ballot(d, x, y + 8, COL_W)
-        if ci == 2 and y < GRID_BOTTOM - 70:
-            draw_stadium(d, x, y + 8, COL_W)
+                             % (ci, y - GRID_END))
+        if ci == 0 and y < GRID_END - 70:
+            ballot_scene(p, x, y + 8, COLUMN_W)
+        if ci == 2 and y < GRID_END - 70:
+            arena_scene(p, x, y + 8, COLUMN_W)
 
-    # --- footer: skyline + date check -----------------------------------
-    draw_skyline(d, 946, 978)
-    foot_lines = wrap(data["footer"], F_FOOT, W - 2 * MARGIN)
+
+def footer_band(p, data):
+    """Skyline, then the date-check line centred underneath."""
+    skyline_scene(p, 946, 978)
+    foot_lines = fit_words(data["footer"], FOOT_FACE, PAGE_W - 2 * EDGE)
     y = 984
     for line in foot_lines:
-        fw = F_FOOT.getlength(line)
-        d.text(((W - fw) / 2, y), line, F_FOOT, GREY)
+        fw = FOOT_FACE.width(line)
+        p.show(((PAGE_W - fw) / 2, y), line, FOOT_FACE, GREYC)
         y += 15
 
+
+def render():
+    """Read the stories, paint the page, save the PNG."""
+    with open(os.path.join(HERE, "stories.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    img = PixelMap(PAGE_W, PAGE_H, SHEET)
+    p = Painter(img)
+    masthead(p, data)
+    lead_story(p, data)
+    timeline_band(p, data)
+    story_grid(p, data)
+    footer_band(p, data)
     outdir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
     os.makedirs(outdir, exist_ok=True)
     with open(os.path.join(outdir, "entry.png"), "wb") as f:
-        f.write(png_bytes(img))
+        f.write(encode_png(img))
 
 
 if __name__ == "__main__":
-    main()
+    render()
